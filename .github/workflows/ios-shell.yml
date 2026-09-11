@@ -250,6 +250,11 @@ jobs:
             xcrun simctl install "$DEVICE_UDID" "$APP_PATH"
             echo "Installed app container:"
             xcrun simctl get_app_container "$DEVICE_UDID" "$BUNDLE_ID" app || true
+            DATA_CONTAINER="$(xcrun simctl get_app_container "$DEVICE_UDID" "$BUNDLE_ID" data)"
+            LEGACY_IMPORT_DIR="$DATA_CONTAINER/Documents/SORR_IMPORT"
+            mkdir -p "$LEGACY_IMPORT_DIR"
+            printf 'legacy import upgrade sentinel\n' > "$LEGACY_IMPORT_DIR/upgrade-sentinel.txt"
+            echo "Seeded legacy Files import folder for upgrade cleanup verification: $LEGACY_IMPORT_DIR"
             echo "Installed app metadata:"
             xcrun simctl listapps "$DEVICE_UDID" | grep -A 40 "$BUNDLE_ID" || true
             echo "Waiting for SpringBoard/LaunchServices app registration to settle..."
@@ -316,6 +321,17 @@ jobs:
               fi
             done
             sleep 20
+
+            if [[ -e "$LEGACY_IMPORT_DIR" ]]; then
+              echo "::error::Legacy SORR_IMPORT remained visible in Documents after launch."
+              exit 1
+            fi
+            RETIRED_SENTINEL="$(find "$DATA_CONTAINER/Library/Application Support" -path '*/SORR-Import-Retired*/upgrade-sentinel.txt' -type f -print -quit)"
+            if [[ -z "$RETIRED_SENTINEL" ]]; then
+              echo "::error::Legacy SORR_IMPORT was not preserved in private app storage."
+              exit 1
+            fi
+            echo "Legacy Files import was removed from Documents and preserved privately: $RETIRED_SENTINEL"
 
             xcrun simctl io "$DEVICE_UDID" screenshot "$ARTIFACT_DIR/logs/simulator/touch-controls.png"
             xcrun simctl terminate "$DEVICE_UDID" "$BUNDLE_ID" || true
@@ -390,6 +406,7 @@ jobs:
               "SORR iOS shell: SDL video/events/timer init ok"
               "SORR iOS shell: bundle root path="
               "SORR iOS shell: support root path="
+              "SORR iOS shell: legacy Files import relocated source="
               "SORR iOS shell: D2 canonical data path="
               "SORR iOS shell: savegame dir created"
               "SORR iOS shell: xbox dir created"
@@ -702,6 +719,10 @@ jobs:
             (cd "$IPA_STAGE" && zip -qry "$GITHUB_WORKSPACE/$ARTIFACT_DIR/build-products/$IPA_NAME" Payload)
             echo "Created IPA: $ARTIFACT_DIR/build-products/$IPA_NAME"
             unzip -l "$ARTIFACT_DIR/build-products/$IPA_NAME" | tee "$ARTIFACT_DIR/logs/ipa-contents.log"
+            if unzip -Z1 "$ARTIFACT_DIR/build-products/$IPA_NAME" | grep -Eiq '(^|/)SORR_IMPORT(/|$)'; then
+              echo "::error::Packaged IPA contains an unexpected SORR_IMPORT directory."
+              exit 1
+            fi
             unzip -q "$ARTIFACT_DIR/build-products/$IPA_NAME" -d "$IPA_INSPECT"
             echo "Inspected IPA tree:"
             find "$IPA_INSPECT" -maxdepth 4 -print | sort
@@ -763,6 +784,8 @@ jobs:
           (cd artifact/build-products && sha256sum Streets-of-Rage-Remake-iOS.ipa > Streets-of-Rage-Remake-iOS.ipa.sha256)
           cat > release-notes.md <<'NOTES'
           Download **Streets-of-Rage-Remake-iOS.ipa** below. All game assets are included; no separate Files import is needed.
+
+          This build removes any old `SORR_IMPORT` folder from Files on first launch. Its contents are moved intact into private app storage rather than deleted.
 
           Install using Sideloadly or your preferred IPA signing tool. This IPA needs signing for your device; tapping it in Safari does not install it.
 

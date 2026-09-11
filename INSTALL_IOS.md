@@ -24,7 +24,7 @@ Pair a PS5 DualSense through iPhone Bluetooth settings to use a controller. The 
 
 On its first bundled-data launch, the app copies existing private saves from the old import-based installation into its new writable save directory. It does not overwrite saves on later launches. This migration requires retaining the same installed app container.
 
-Game assets stay in the app bundle. Private links point to them so the runtime can load files without creating another asset copy. Old `SORR_IMPORT` folders and older private data are left untouched; this build does not require them and does not delete them.
+Game assets stay in the app bundle. Private links point to them so the runtime can load files without creating another asset copy. On first launch after an update, an old `SORR_IMPORT` folder is moved intact from Files into private app storage so it no longer remains visible; its contents are not deleted.
 
 The old CFG editor and `ios_touch_controls.ini` settings are no longer used.
 

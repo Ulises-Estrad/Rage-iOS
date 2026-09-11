@@ -464,6 +464,94 @@ static int sorr_ios_mkdir_if_needed(const char *path)
     return errno == EEXIST;
 }
 
+static int sorr_ios_relocate_legacy_files_import(const char *documents_dir,
+                                                 const char *app_support_dir)
+{
+#ifndef _WIN32
+    char source_path[1024];
+    char retired_name[64];
+    char retired_path[1024];
+    struct stat st;
+    int slot;
+
+    if (!documents_dir || !app_support_dir ||
+        !sorr_ios_join_path(source_path, sizeof(source_path), documents_dir, "SORR_IMPORT"))
+    {
+        return 0;
+    }
+
+    if (stat(source_path, &st) != 0)
+    {
+        if (errno == ENOENT)
+        {
+            return 1;
+        }
+
+        SDL_Log("SORR iOS shell: legacy Files import check failed path=%s errno=%d",
+                source_path,
+                errno);
+        return 0;
+    }
+
+    for (slot = 0; slot < 1000; slot++)
+    {
+        int written;
+
+        if (slot == 0)
+        {
+            written = snprintf(retired_name, sizeof(retired_name), "SORR-Import-Retired");
+        }
+        else
+        {
+            written = snprintf(retired_name, sizeof(retired_name), "SORR-Import-Retired-%d", slot);
+        }
+
+        if (written <= 0 || (size_t)written >= sizeof(retired_name) ||
+            !sorr_ios_join_path(retired_path, sizeof(retired_path), app_support_dir, retired_name))
+        {
+            return 0;
+        }
+
+        if (stat(retired_path, &st) == 0)
+        {
+            continue;
+        }
+        if (errno != ENOENT)
+        {
+            SDL_Log("SORR iOS shell: retired import destination check failed path=%s errno=%d",
+                    retired_path,
+                    errno);
+            return 0;
+        }
+
+        if (rename(source_path, retired_path) == 0)
+        {
+            SDL_Log("SORR iOS shell: legacy Files import relocated source=%s destination=%s",
+                    source_path,
+                    retired_path);
+            return 1;
+        }
+
+        if (errno != EEXIST && errno != ENOTEMPTY)
+        {
+            SDL_Log("SORR iOS shell: legacy Files import relocation failed source=%s destination=%s errno=%d",
+                    source_path,
+                    retired_path,
+                    errno);
+            return 0;
+        }
+    }
+
+    SDL_Log("SORR iOS shell: no private destination available for legacy Files import path=%s",
+            source_path);
+    return 0;
+#else
+    (void)documents_dir;
+    (void)app_support_dir;
+    return 1;
+#endif
+}
+
 static int sorr_ios_create_dir_marker(const char *label, const char *path)
 {
     if (!sorr_ios_mkdir_if_needed(path))
@@ -2617,6 +2705,12 @@ static int sorr_ios_prepare_data_layout(sorr_ios_data_layout *layout)
         SDL_Log("SORR iOS shell: support root create failed path=%s errno=%d",
                 layout->support_root,
                 errno);
+        return 0;
+    }
+
+    if (!sorr_ios_relocate_legacy_files_import(layout->documents_root, app_support_dir))
+    {
+        SDL_Log("SORR iOS shell: refusing to leave the retired import folder exposed in Files");
         return 0;
     }
 
