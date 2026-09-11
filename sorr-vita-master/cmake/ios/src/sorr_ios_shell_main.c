@@ -2465,6 +2465,78 @@ static int sorr_ios_run_d3_first_render(sorr_ios_data_layout *layout,
 }
 #endif
 
+#ifndef _WIN32
+/* Used only to seed private support files from the bundled game data. */
+static int sorr_ios_copy_file_if_needed(const char *src, const char *dst)
+{
+    FILE *in;
+    FILE *out;
+    char *buffer;
+    size_t read_count;
+    long src_size = 0;
+    long dst_size = 0;
+
+    if (!sorr_ios_file_size(src, &src_size))
+    {
+        SDL_Log("SORR iOS shell: bundled source file unavailable path=%s", src ? src : "(null)");
+        return 0;
+    }
+
+    if (sorr_ios_file_size(dst, &dst_size) && dst_size == src_size)
+    {
+        return 1;
+    }
+
+    in = fopen(src, "rb");
+    if (!in)
+    {
+        SDL_Log("SORR iOS shell: bundled source open failed path=%s errno=%d", src, errno);
+        return 0;
+    }
+
+    out = fopen(dst, "wb");
+    if (!out)
+    {
+        SDL_Log("SORR iOS shell: bundled destination open failed path=%s errno=%d", dst, errno);
+        fclose(in);
+        return 0;
+    }
+
+    buffer = (char *)malloc(65536);
+    if (!buffer)
+    {
+        fclose(out);
+        fclose(in);
+        return 0;
+    }
+
+    while ((read_count = fread(buffer, 1, 65536, in)) > 0)
+    {
+        if (fwrite(buffer, 1, read_count, out) != read_count)
+        {
+            SDL_Log("SORR iOS shell: bundled copy write failed path=%s errno=%d", dst, errno);
+            free(buffer);
+            fclose(out);
+            fclose(in);
+            return 0;
+        }
+    }
+
+    free(buffer);
+    if (ferror(in))
+    {
+        SDL_Log("SORR iOS shell: bundled copy read failed path=%s errno=%d", src, errno);
+        fclose(out);
+        fclose(in);
+        return 0;
+    }
+
+    fclose(out);
+    fclose(in);
+    return 1;
+}
+#endif
+
 #include "sorr_ios_bundled_data.h"
 
 static int sorr_ios_dir_contains_sorr_dat(const char *dir);
