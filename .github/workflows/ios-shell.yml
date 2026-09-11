@@ -234,6 +234,8 @@ jobs:
 
             BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist")"
             echo "Bundle id: $BUNDLE_ID"
+            /usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' "$APP_PATH/Info.plist" | grep -Fx 'false'
+            /usr/libexec/PlistBuddy -c 'Print :LSSupportsOpeningDocumentsInPlace' "$APP_PATH/Info.plist" | grep -Fx 'false'
             echo "Launch screen dictionary: $(/usr/libexec/PlistBuddy -c 'Print :UILaunchScreen' "$APP_PATH/Info.plist" 2>/dev/null || echo '(missing)')"
             echo "Supported orientations: $(/usr/libexec/PlistBuddy -c 'Print :UISupportedInterfaceOrientations' "$APP_PATH/Info.plist" 2>/dev/null || echo '(missing)')"
             echo "Verifying Xcode-produced simulator app signature"
@@ -252,9 +254,12 @@ jobs:
             xcrun simctl get_app_container "$DEVICE_UDID" "$BUNDLE_ID" app || true
             DATA_CONTAINER="$(xcrun simctl get_app_container "$DEVICE_UDID" "$BUNDLE_ID" data)"
             LEGACY_IMPORT_DIR="$DATA_CONTAINER/Documents/SORR_IMPORT"
-            mkdir -p "$LEGACY_IMPORT_DIR"
+            LEGACY_DIAGNOSTICS_DIR="$DATA_CONTAINER/Documents/SORR_DIAGNOSTICS"
+            mkdir -p "$LEGACY_IMPORT_DIR" "$LEGACY_DIAGNOSTICS_DIR"
             printf 'legacy import upgrade sentinel\n' > "$LEGACY_IMPORT_DIR/upgrade-sentinel.txt"
+            printf 'legacy diagnostics upgrade sentinel\n' > "$LEGACY_DIAGNOSTICS_DIR/upgrade-diagnostics-sentinel.txt"
             echo "Seeded legacy Files import folder for upgrade cleanup verification: $LEGACY_IMPORT_DIR"
+            echo "Seeded legacy Files diagnostics folder for upgrade cleanup verification: $LEGACY_DIAGNOSTICS_DIR"
             echo "Installed app metadata:"
             xcrun simctl listapps "$DEVICE_UDID" | grep -A 40 "$BUNDLE_ID" || true
             echo "Waiting for SpringBoard/LaunchServices app registration to settle..."
@@ -326,12 +331,22 @@ jobs:
               echo "::error::Legacy SORR_IMPORT remained visible in Documents after launch."
               exit 1
             fi
+            if [[ -e "$LEGACY_DIAGNOSTICS_DIR" ]]; then
+              echo "::error::Legacy SORR_DIAGNOSTICS remained visible in Documents after launch."
+              exit 1
+            fi
             RETIRED_SENTINEL="$(find "$DATA_CONTAINER/Library/Application Support" -path '*/SORR-Import-Retired*/upgrade-sentinel.txt' -type f -print -quit)"
             if [[ -z "$RETIRED_SENTINEL" ]]; then
               echo "::error::Legacy SORR_IMPORT was not preserved in private app storage."
               exit 1
             fi
             echo "Legacy Files import was removed from Documents and preserved privately: $RETIRED_SENTINEL"
+            PRIVATE_DIAGNOSTICS_SENTINEL="$(find "$DATA_CONTAINER/Library/Application Support" -path '*/SORR-Diagnostics-Retired*/upgrade-diagnostics-sentinel.txt' -type f -print -quit)"
+            if [[ -z "$PRIVATE_DIAGNOSTICS_SENTINEL" ]]; then
+              echo "::error::Legacy SORR_DIAGNOSTICS was not preserved in private app storage."
+              exit 1
+            fi
+            echo "Legacy Files diagnostics were removed from Documents and preserved privately: $PRIVATE_DIAGNOSTICS_SENTINEL"
 
             xcrun simctl io "$DEVICE_UDID" screenshot "$ARTIFACT_DIR/logs/simulator/touch-controls.png"
             xcrun simctl terminate "$DEVICE_UDID" "$BUNDLE_ID" || true
@@ -407,6 +422,8 @@ jobs:
               "SORR iOS shell: bundle root path="
               "SORR iOS shell: support root path="
               "SORR iOS shell: legacy Files import relocated source="
+              "SORR iOS shell: legacy Files diagnostics relocated source="
+              "SORR iOS shell: private diagnostics path="
               "SORR iOS shell: D2 canonical data path="
               "SORR iOS shell: savegame dir created"
               "SORR iOS shell: xbox dir created"
@@ -719,8 +736,8 @@ jobs:
             (cd "$IPA_STAGE" && zip -qry "$GITHUB_WORKSPACE/$ARTIFACT_DIR/build-products/$IPA_NAME" Payload)
             echo "Created IPA: $ARTIFACT_DIR/build-products/$IPA_NAME"
             unzip -l "$ARTIFACT_DIR/build-products/$IPA_NAME" | tee "$ARTIFACT_DIR/logs/ipa-contents.log"
-            if unzip -Z1 "$ARTIFACT_DIR/build-products/$IPA_NAME" | grep -Eiq '(^|/)SORR_IMPORT(/|$)'; then
-              echo "::error::Packaged IPA contains an unexpected SORR_IMPORT directory."
+            if unzip -Z1 "$ARTIFACT_DIR/build-products/$IPA_NAME" | grep -Eiq '(^|/)(SORR_IMPORT|SORR_DIAGNOSTICS)(/|$)'; then
+              echo "::error::Packaged IPA contains an unexpected Files-visible storage directory."
               exit 1
             fi
             unzip -q "$ARTIFACT_DIR/build-products/$IPA_NAME" -d "$IPA_INSPECT"
@@ -743,8 +760,8 @@ jobs:
             /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$IPA_INSPECT/Payload/SorrIOSShell.app/Info.plist" | grep -E '^[A-Za-z0-9.-]+$'
             /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$IPA_INSPECT/Payload/SorrIOSShell.app/Info.plist"
             /usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily:0' "$IPA_INSPECT/Payload/SorrIOSShell.app/Info.plist" | grep -Fx '1'
-            /usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' "$IPA_INSPECT/Payload/SorrIOSShell.app/Info.plist" | grep -Fx 'true'
-            /usr/libexec/PlistBuddy -c 'Print :LSSupportsOpeningDocumentsInPlace' "$IPA_INSPECT/Payload/SorrIOSShell.app/Info.plist" | grep -Fx 'true'
+            /usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' "$IPA_INSPECT/Payload/SorrIOSShell.app/Info.plist" | grep -Fx 'false'
+            /usr/libexec/PlistBuddy -c 'Print :LSSupportsOpeningDocumentsInPlace' "$IPA_INSPECT/Payload/SorrIOSShell.app/Info.plist" | grep -Fx 'false'
             lipo -info "$IPA_INSPECT/Payload/SorrIOSShell.app/SorrIOSShell" | grep -F 'arm64'
             codesign --verify --deep --strict --verbose=2 "$IPA_INSPECT/Payload/SorrIOSShell.app"
           } 2>&1 | tee "$ARTIFACT_DIR/logs/package-unsigned-ipa.log"
@@ -785,7 +802,7 @@ jobs:
           cat > release-notes.md <<'NOTES'
           Download **Streets-of-Rage-Remake-iOS.ipa** below. All game assets are included; no separate Files import is needed.
 
-          This build removes any old `SORR_IMPORT` folder from Files on first launch. Its contents are moved intact into private app storage rather than deleted.
+          This build removes old `SORR_IMPORT` and `SORR_DIAGNOSTICS` folders from Files on first launch. Their contents are moved intact into private app storage rather than deleted, and new diagnostics remain private.
 
           Install using Sideloadly or your preferred IPA signing tool. This IPA needs signing for your device; tapping it in Safari does not install it.
 

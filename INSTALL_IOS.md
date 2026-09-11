@@ -24,12 +24,12 @@ Pair a PS5 DualSense through iPhone Bluetooth settings to use a controller. The 
 
 On its first bundled-data launch, the app copies existing private saves from the old import-based installation into its new writable save directory. It does not overwrite saves on later launches. This migration requires retaining the same installed app container.
 
-Game assets stay in the app bundle. Private links point to them so the runtime can load files without creating another asset copy. On first launch after an update, an old `SORR_IMPORT` folder is moved intact from Files into private app storage so it no longer remains visible; its contents are not deleted.
+Game assets stay in the app bundle. Private links point to them so the runtime can load files without creating another asset copy. On first launch after an update, old `SORR_IMPORT` and `SORR_DIAGNOSTICS` folders are moved intact from Files into private app storage so they no longer remain visible; their contents are not deleted. New diagnostics are also private.
 
 The old CFG editor and `ios_touch_controls.ini` settings are no longer used.
 
 ## Report a problem
 
-If the game crashes, reopen it once and retrieve the latest report from **Files → On My iPhone → Streets of Rage → SORR_DIAGNOSTICS**. Include the release tag, iPhone model, iOS version, character, stage, and whether you were using touch or DualSense.
+Diagnostics are retained inside private app storage and are no longer written to or exposed through Files.
 
 **Release ios-88 has owner-confirmed iPhone playtesting:** the owner reported that all requested changes work. For future regression testing, check a fresh install without imports, save retention during updates, each action button, DualSense connection/disconnection during play, and background/resume. This checklist does not imply that every individual scenario was separately documented in the owner's confirmation.

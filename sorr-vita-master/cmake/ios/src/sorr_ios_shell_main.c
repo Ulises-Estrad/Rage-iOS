@@ -100,7 +100,7 @@ typedef struct sorr_ios_data_layout
     char game_bundle_root[1024];
     int bundled_data;
     char documents_root[1024];
-    char documents_diagnostics_dir[1024];
+    char private_diagnostics_dir[1024];
     char support_root[1024];
     char savegame_dir[1024];
     char xbox_dir[1024];
@@ -425,21 +425,21 @@ static void sorr_ios_remove_diagnostics_by_prefix(const char *dir_path, const ch
 #endif
 }
 
-static void sorr_ios_remove_legacy_visible_diagnostics(const sorr_ios_data_layout *layout)
+static void sorr_ios_remove_obsolete_diagnostics_files(const sorr_ios_data_layout *layout)
 {
     if (!layout)
     {
         return;
     }
 
-    sorr_ios_remove_joined_file(layout->documents_diagnostics_dir, "ios_d3_runtime_stability_probe.txt");
-    sorr_ios_remove_joined_file(layout->documents_diagnostics_dir, "ios_current_run_stability_log.txt");
-    sorr_ios_remove_joined_file(layout->documents_diagnostics_dir, "ios_previous_run_stability_log.txt");
-    sorr_ios_remove_joined_file(layout->documents_diagnostics_dir, "ios_latest_crash_report.txt");
-    sorr_ios_remove_joined_file(layout->documents_diagnostics_dir, "ios_audio_sfx_diagnostics.txt");
-    sorr_ios_remove_joined_file(layout->documents_diagnostics_dir, "ios_run_counter.txt");
-    sorr_ios_remove_joined_file(layout->documents_diagnostics_dir, "README_D3S_DIAGNOSTICS.txt");
-    sorr_ios_remove_diagnostics_by_prefix(layout->documents_diagnostics_dir, "ios_previous_run_fallback_");
+    sorr_ios_remove_joined_file(layout->private_diagnostics_dir, "ios_d3_runtime_stability_probe.txt");
+    sorr_ios_remove_joined_file(layout->private_diagnostics_dir, "ios_current_run_stability_log.txt");
+    sorr_ios_remove_joined_file(layout->private_diagnostics_dir, "ios_previous_run_stability_log.txt");
+    sorr_ios_remove_joined_file(layout->private_diagnostics_dir, "ios_latest_crash_report.txt");
+    sorr_ios_remove_joined_file(layout->private_diagnostics_dir, "ios_audio_sfx_diagnostics.txt");
+    sorr_ios_remove_joined_file(layout->private_diagnostics_dir, "ios_run_counter.txt");
+    sorr_ios_remove_joined_file(layout->private_diagnostics_dir, "README_D3S_DIAGNOSTICS.txt");
+    sorr_ios_remove_diagnostics_by_prefix(layout->private_diagnostics_dir, "ios_previous_run_fallback_");
 }
 
 static int sorr_ios_mkdir_if_needed(const char *path)
@@ -464,30 +464,34 @@ static int sorr_ios_mkdir_if_needed(const char *path)
     return errno == EEXIST;
 }
 
-static int sorr_ios_relocate_legacy_files_import(const char *documents_dir,
-                                                 const char *app_support_dir)
+static int sorr_ios_relocate_legacy_files_directory(const char *documents_dir,
+                                                    const char *app_support_dir,
+                                                    const char *source_name,
+                                                    const char *private_name,
+                                                    const char *label)
 {
 #ifndef _WIN32
     char source_path[1024];
-    char retired_name[64];
-    char retired_path[1024];
+    char destination_name[96];
+    char destination_path[1024];
     struct stat st;
     int slot;
 
-    if (!documents_dir || !app_support_dir ||
-        !sorr_ios_join_path(source_path, sizeof(source_path), documents_dir, "SORR_IMPORT"))
+    if (!documents_dir || !app_support_dir || !source_name || !private_name || !label ||
+        !sorr_ios_join_path(source_path, sizeof(source_path), documents_dir, source_name))
     {
         return 0;
     }
 
-    if (stat(source_path, &st) != 0)
+    if (lstat(source_path, &st) != 0)
     {
         if (errno == ENOENT)
         {
             return 1;
         }
 
-        SDL_Log("SORR iOS shell: legacy Files import check failed path=%s errno=%d",
+        SDL_Log("SORR iOS shell: legacy Files %s check failed path=%s errno=%d",
+                label,
                 source_path,
                 errno);
         return 0;
@@ -499,55 +503,62 @@ static int sorr_ios_relocate_legacy_files_import(const char *documents_dir,
 
         if (slot == 0)
         {
-            written = snprintf(retired_name, sizeof(retired_name), "SORR-Import-Retired");
+            written = snprintf(destination_name, sizeof(destination_name), "%s", private_name);
         }
         else
         {
-            written = snprintf(retired_name, sizeof(retired_name), "SORR-Import-Retired-%d", slot);
+            written = snprintf(destination_name, sizeof(destination_name), "%s-%d", private_name, slot);
         }
 
-        if (written <= 0 || (size_t)written >= sizeof(retired_name) ||
-            !sorr_ios_join_path(retired_path, sizeof(retired_path), app_support_dir, retired_name))
+        if (written <= 0 || (size_t)written >= sizeof(destination_name) ||
+            !sorr_ios_join_path(destination_path, sizeof(destination_path), app_support_dir, destination_name))
         {
             return 0;
         }
 
-        if (stat(retired_path, &st) == 0)
+        if (lstat(destination_path, &st) == 0)
         {
             continue;
         }
         if (errno != ENOENT)
         {
-            SDL_Log("SORR iOS shell: retired import destination check failed path=%s errno=%d",
-                    retired_path,
+            SDL_Log("SORR iOS shell: legacy Files %s private destination check failed path=%s errno=%d",
+                    label,
+                    destination_path,
                     errno);
             return 0;
         }
 
-        if (rename(source_path, retired_path) == 0)
+        if (rename(source_path, destination_path) == 0)
         {
-            SDL_Log("SORR iOS shell: legacy Files import relocated source=%s destination=%s",
+            SDL_Log("SORR iOS shell: legacy Files %s relocated source=%s destination=%s",
+                    label,
                     source_path,
-                    retired_path);
+                    destination_path);
             return 1;
         }
 
         if (errno != EEXIST && errno != ENOTEMPTY)
         {
-            SDL_Log("SORR iOS shell: legacy Files import relocation failed source=%s destination=%s errno=%d",
+            SDL_Log("SORR iOS shell: legacy Files %s relocation failed source=%s destination=%s errno=%d",
+                    label,
                     source_path,
-                    retired_path,
+                    destination_path,
                     errno);
             return 0;
         }
     }
 
-    SDL_Log("SORR iOS shell: no private destination available for legacy Files import path=%s",
+    SDL_Log("SORR iOS shell: no private destination available for legacy Files %s path=%s",
+            label,
             source_path);
     return 0;
 #else
     (void)documents_dir;
     (void)app_support_dir;
+    (void)source_name;
+    (void)private_name;
+    (void)label;
     return 1;
 #endif
 }
@@ -1262,7 +1273,7 @@ static unsigned int sorr_ios_d4a_next_run_number(const sorr_ios_data_layout *lay
 
     if (!layout || !sorr_ios_join_path(counter_path,
                                        sizeof(counter_path),
-                                       layout->documents_diagnostics_dir,
+                                       layout->private_diagnostics_dir,
                                        "RUN_COUNTER.txt"))
     {
         return 0;
@@ -1315,7 +1326,7 @@ static void sorr_ios_d4a_prepare_run_logs(const sorr_ios_data_layout *layout)
     sorr_ios_d4a_recent_log_reset();
 #endif
     sorr_ios_d4a_configure_crash_paths(layout);
-    sorr_ios_remove_legacy_visible_diagnostics(layout);
+    sorr_ios_remove_obsolete_diagnostics_files(layout);
 
     remove(layout->d3_previous_run_path);
     rename(layout->d3_current_run_path, layout->d3_previous_run_path);
@@ -2344,7 +2355,7 @@ static int sorr_ios_run_d3_first_render(sorr_ios_data_layout *layout,
     sorr_ios_d3_set_stage(layout, SORR_IOS_D3_STAGE_APP_LAUNCH);
     sorr_ios_d3_log(layout, "probe log path=%s", layout->d3_probe_path);
     sorr_ios_d3_log(layout, "stability log path=%s", layout->d3_stability_path);
-    sorr_ios_d3_log(layout, "visible stability log path=%s", layout->d3_visible_stability_path);
+    sorr_ios_d3_log(layout, "verbose stability log path=%s", layout->d3_visible_stability_path);
     sorr_ios_d3_log(layout, "current run log path=%s", layout->d3_current_run_path);
     sorr_ios_d3_log(layout, "previous run log path=%s", layout->d3_previous_run_path);
     sorr_ios_d3_log(layout, "latest crash report path=%s", layout->d3_latest_crash_report_path);
@@ -2372,7 +2383,7 @@ static int sorr_ios_run_d3_first_render(sorr_ios_data_layout *layout,
     sorr_ios_status_set_waiting();
     sorr_ios_status_add("D3 FIRST RENDER PROBE");
     sorr_ios_status_add("DATA APP SUPPORT/SORR");
-    sorr_ios_status_add("DIAG FILES SORR_DIAGNOSTICS");
+    sorr_ios_status_add("DIAGNOSTICS PRIVATE");
     sorr_ios_status_add("D4B CUSTOM TOUCH ENABLED");
     if (previous_stability_line[0])
     {
@@ -2633,7 +2644,6 @@ static int sorr_ios_prepare_data_layout(sorr_ios_data_layout *layout)
 {
     char *base_path;
     const char *home;
-    char documents_dir[1024];
     char library_dir[1024];
     char app_support_dir[1024];
     char diagnostics_readme_path[1024];
@@ -2665,40 +2675,36 @@ static int sorr_ios_prepare_data_layout(sorr_ios_data_layout *layout)
         return 0;
     }
 
-    if (!sorr_ios_join_path(documents_dir, sizeof(documents_dir), home, "Documents") ||
-        !sorr_ios_join_path(layout->documents_root, sizeof(layout->documents_root), home, "Documents") ||
+    if (!sorr_ios_join_path(layout->documents_root, sizeof(layout->documents_root), home, "Documents") ||
         !sorr_ios_join_path(library_dir, sizeof(library_dir), home, "Library") ||
         !sorr_ios_join_path(app_support_dir, sizeof(app_support_dir), library_dir, "Application Support") ||
         !sorr_ios_join_path(layout->support_root, sizeof(layout->support_root), app_support_dir, layout->bundled_data ? "SORR-Bundled" : "SORR") ||
         !sorr_ios_join_path(layout->savegame_dir, sizeof(layout->savegame_dir), layout->support_root, "savegame") ||
         !sorr_ios_join_path(layout->xbox_dir, sizeof(layout->xbox_dir), layout->support_root, "xbox") ||
         !sorr_ios_join_path(layout->logs_dir, sizeof(layout->logs_dir), layout->support_root, "logs") ||
-        !sorr_ios_join_path(layout->documents_diagnostics_dir, sizeof(layout->documents_diagnostics_dir), layout->documents_root, "SORR_DIAGNOSTICS") ||
+        !sorr_ios_join_path(layout->private_diagnostics_dir, sizeof(layout->private_diagnostics_dir), app_support_dir, "SORR-Diagnostics") ||
         !sorr_ios_join_path(layout->sorr_dat_path, sizeof(layout->sorr_dat_path), layout->support_root, "SorR.dat") ||
         !sorr_ios_join_path(layout->required_file_path, sizeof(layout->required_file_path), layout->support_root, "mod/system.txt") ||
         !sorr_ios_join_path(layout->d2_probe_path, sizeof(layout->d2_probe_path), layout->logs_dir, "ios_d2_data_import_probe.txt") ||
         !sorr_ios_join_path(layout->d3_probe_path, sizeof(layout->d3_probe_path), layout->logs_dir, "ios_d3_first_render_probe.txt") ||
         !sorr_ios_join_path(layout->d3_stability_path, sizeof(layout->d3_stability_path), layout->logs_dir, "ios_d3_runtime_stability_probe.txt") ||
-        !sorr_ios_join_path(layout->d3_visible_stability_path, sizeof(layout->d3_visible_stability_path), layout->documents_diagnostics_dir, "CURRENT_SESSION_VERBOSE_RUNTIME_LOG.txt") ||
-        !sorr_ios_join_path(layout->d3_current_run_path, sizeof(layout->d3_current_run_path), layout->documents_diagnostics_dir, "CURRENT_SESSION_RUNTIME_LOG.txt") ||
-        !sorr_ios_join_path(layout->d3_previous_run_path, sizeof(layout->d3_previous_run_path), layout->documents_diagnostics_dir, "PREVIOUS_SESSION_RUNTIME_LOG.txt") ||
-        !sorr_ios_join_path(layout->d3_latest_crash_report_path, sizeof(layout->d3_latest_crash_report_path), layout->documents_diagnostics_dir, "LATEST_CRASH_OR_ABRUPT_EXIT_REPORT.txt") ||
-        !sorr_ios_join_path(layout->d3_previous_exit_report_path, sizeof(layout->d3_previous_exit_report_path), layout->documents_diagnostics_dir, "PREVIOUS_SESSION_ABRUPT_EXIT_REPORT.txt") ||
+        !sorr_ios_join_path(layout->d3_visible_stability_path, sizeof(layout->d3_visible_stability_path), layout->private_diagnostics_dir, "CURRENT_SESSION_VERBOSE_RUNTIME_LOG.txt") ||
+        !sorr_ios_join_path(layout->d3_current_run_path, sizeof(layout->d3_current_run_path), layout->private_diagnostics_dir, "CURRENT_SESSION_RUNTIME_LOG.txt") ||
+        !sorr_ios_join_path(layout->d3_previous_run_path, sizeof(layout->d3_previous_run_path), layout->private_diagnostics_dir, "PREVIOUS_SESSION_RUNTIME_LOG.txt") ||
+        !sorr_ios_join_path(layout->d3_latest_crash_report_path, sizeof(layout->d3_latest_crash_report_path), layout->private_diagnostics_dir, "LATEST_CRASH_OR_ABRUPT_EXIT_REPORT.txt") ||
+        !sorr_ios_join_path(layout->d3_previous_exit_report_path, sizeof(layout->d3_previous_exit_report_path), layout->private_diagnostics_dir, "PREVIOUS_SESSION_ABRUPT_EXIT_REPORT.txt") ||
         !sorr_ios_join_path(layout->d3_private_current_run_path, sizeof(layout->d3_private_current_run_path), layout->logs_dir, "CURRENT_SESSION_RUNTIME_LOG.txt") ||
         !sorr_ios_join_path(layout->d3_private_previous_run_path, sizeof(layout->d3_private_previous_run_path), layout->logs_dir, "PREVIOUS_SESSION_RUNTIME_LOG.txt") ||
         !sorr_ios_join_path(layout->d3_private_latest_crash_report_path, sizeof(layout->d3_private_latest_crash_report_path), layout->logs_dir, "LATEST_CRASH_OR_ABRUPT_EXIT_REPORT.txt") ||
         !sorr_ios_join_path(layout->d3_private_previous_exit_report_path, sizeof(layout->d3_private_previous_exit_report_path), layout->logs_dir, "PREVIOUS_SESSION_ABRUPT_EXIT_REPORT.txt") ||
-        !sorr_ios_join_path(layout->d4_touch_config_path, sizeof(layout->d4_touch_config_path), layout->documents_diagnostics_dir, "ios_touch_controls.ini") ||
-        !sorr_ios_join_path(layout->audio_sfx_diagnostics_path, sizeof(layout->audio_sfx_diagnostics_path), layout->documents_diagnostics_dir, "CURRENT_SESSION_AUDIO_SFX_LOG.txt"))
+        !sorr_ios_join_path(layout->d4_touch_config_path, sizeof(layout->d4_touch_config_path), layout->private_diagnostics_dir, "ios_touch_controls.ini") ||
+        !sorr_ios_join_path(layout->audio_sfx_diagnostics_path, sizeof(layout->audio_sfx_diagnostics_path), layout->private_diagnostics_dir, "CURRENT_SESSION_AUDIO_SFX_LOG.txt"))
     {
         SDL_Log("SORR iOS shell: data layout path construction failed");
         return 0;
     }
 
-    if (!sorr_ios_mkdir_if_needed(documents_dir) ||
-        !sorr_ios_mkdir_if_needed(layout->documents_root) ||
-        !sorr_ios_mkdir_if_needed(layout->documents_diagnostics_dir) ||
-        !sorr_ios_mkdir_if_needed(library_dir) ||
+    if (!sorr_ios_mkdir_if_needed(library_dir) ||
         !sorr_ios_mkdir_if_needed(app_support_dir) ||
         !sorr_ios_mkdir_if_needed(layout->support_root))
     {
@@ -2708,29 +2714,41 @@ static int sorr_ios_prepare_data_layout(sorr_ios_data_layout *layout)
         return 0;
     }
 
-    if (!sorr_ios_relocate_legacy_files_import(layout->documents_root, app_support_dir))
+    if (!sorr_ios_relocate_legacy_files_directory(layout->documents_root,
+                                                  app_support_dir,
+                                                  "SORR_IMPORT",
+                                                  "SORR-Import-Retired",
+                                                  "import"))
     {
         SDL_Log("SORR iOS shell: refusing to leave the retired import folder exposed in Files");
         return 0;
     }
 
+    if (!sorr_ios_relocate_legacy_files_directory(layout->documents_root,
+                                                  app_support_dir,
+                                                  "SORR_DIAGNOSTICS",
+                                                  "SORR-Diagnostics-Retired",
+                                                  "diagnostics") ||
+        !sorr_ios_mkdir_if_needed(layout->private_diagnostics_dir))
+    {
+        SDL_Log("SORR iOS shell: private diagnostics setup failed path=%s errno=%d",
+                layout->private_diagnostics_dir,
+                errno);
+        return 0;
+    }
+
     SDL_Log("SORR iOS shell: support root path=%s", layout->support_root);
-    SDL_Log("SORR iOS shell: D3 visible diagnostics path=%s", layout->documents_diagnostics_dir);
+    SDL_Log("SORR iOS shell: private diagnostics path=%s", layout->private_diagnostics_dir);
     SDL_Log("SORR iOS shell: D2 canonical data path=%s", layout->support_root);
 
     if (sorr_ios_join_path(diagnostics_readme_path,
                            sizeof(diagnostics_readme_path),
-                           layout->documents_diagnostics_dir,
+                           layout->private_diagnostics_dir,
                            "README_DIAGNOSTICS.txt"))
     {
         sorr_ios_write_text_file(diagnostics_readme_path,
-                                 "Streets of Rage iOS diagnostics are mirrored here for Files access.\n"
-                                 "These files are refreshed on each app launch so the newest session is easy to find.\n"
-                                 "For crashes or abrupt exits, reopen Streets of Rage once and send LATEST_CRASH_OR_ABRUPT_EXIT_REPORT.txt.\n"
-                                 "If more context is needed, also send CURRENT_SESSION_RUNTIME_LOG.txt and PREVIOUS_SESSION_RUNTIME_LOG.txt.\n"
-                                 "CURRENT_SESSION_VERBOSE_RUNTIME_LOG.txt is refreshed every launch and contains extra low-level runtime lines.\n"
-                                 "For wrong SFX/run sound bugs, send CURRENT_SESSION_AUDIO_SFX_LOG.txt after reproducing.\n"
-                                 "PREVIOUS_SESSION_ABRUPT_EXIT_REPORT.txt is overwritten each launch and contains only the prior session's no-signal fallback when one exists.\n"
+                                 "Streets of Rage iOS diagnostics are stored privately and are not exposed through Files.\n"
+                                 "These files are refreshed on each app launch for internal crash diagnostics.\n"
                                  "Touch controls use the fixed layout; legacy ios_touch_controls.ini files are ignored.\n");
     }
 

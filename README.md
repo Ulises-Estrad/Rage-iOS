@@ -43,7 +43,7 @@ The bridge uses the prepared game's keyboard bindings. Keep the game's P1 input 
 
 All prepared game assets, music, and `SorR.dat` ship inside the IPA. The app reads them from its bundle; it does not extract another full copy into Files. Only saves and small configuration files need writable private storage.
 
-When updating the same installed app, existing saves from the older import-based build are migrated without overwriting progress. Any old `SORR_IMPORT` folder is moved intact from Files into private app storage on first launch. There is no need to create `SORR_IMPORT` for this version.
+When updating the same installed app, existing saves from the older import-based build are migrated without overwriting progress. Any old `SORR_IMPORT` and `SORR_DIAGNOSTICS` folders are moved intact from Files into private app storage on first launch. New diagnostics remain private, and iOS Files sharing is disabled for the app.
 
 ## Builds and validation
 
