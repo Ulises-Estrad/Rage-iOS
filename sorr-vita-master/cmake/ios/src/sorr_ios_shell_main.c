@@ -13,7 +13,6 @@
 #include <errno.h>
 #define SORR_MKDIR(path) _mkdir(path)
 #else
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -100,7 +99,6 @@ typedef struct sorr_ios_data_layout
     char game_bundle_root[1024];
     int bundled_data;
     char documents_root[1024];
-    char documents_import_dir[1024];
     char documents_diagnostics_dir[1024];
     char support_root[1024];
     char savegame_dir[1024];
@@ -123,8 +121,6 @@ typedef struct sorr_ios_data_layout
     char d4_touch_config_path[1024];
     char audio_sfx_diagnostics_path[1024];
     bool d2_data_ready;
-    bool d2_import_seen;
-    bool d2_import_failed;
 } sorr_ios_data_layout;
 
 #ifdef SORR_IOS_D3_FIRST_RENDER
@@ -139,22 +135,6 @@ static void sorr_ios_d3_stability_log(const sorr_ios_data_layout *layout, const 
 
 #define SORR_IOS_STATUS_MAX_LINES 16
 #define SORR_IOS_STATUS_LINE_LEN 96
-
-typedef enum sorr_ios_import_layout
-{
-    SORR_IOS_IMPORT_NONE = 0,
-    SORR_IOS_IMPORT_DIRECT,
-    SORR_IOS_IMPORT_NESTED_ONE_FOLDER,
-    SORR_IOS_IMPORT_INVALID_MULTIPLE,
-    SORR_IOS_IMPORT_INVALID_NESTED,
-    SORR_IOS_IMPORT_INVALID_MISSING_DAT
-} sorr_ios_import_layout;
-
-typedef struct sorr_ios_import_probe
-{
-    sorr_ios_import_layout layout;
-    char root[1024];
-} sorr_ios_import_probe;
 
 static char sorr_ios_status_lines[SORR_IOS_STATUS_MAX_LINES][SORR_IOS_STATUS_LINE_LEN];
 static int sorr_ios_status_line_count = 0;
@@ -360,46 +340,6 @@ static void sorr_ios_d4a_prepare_run_logs(const sorr_ios_data_layout *layout)
     (void)layout;
 }
 #endif
-
-static const char *sorr_ios_import_layout_name(sorr_ios_import_layout layout)
-{
-    switch (layout)
-    {
-        case SORR_IOS_IMPORT_DIRECT:
-            return "direct";
-        case SORR_IOS_IMPORT_NESTED_ONE_FOLDER:
-            return "nested-one-folder";
-        case SORR_IOS_IMPORT_INVALID_MULTIPLE:
-            return "invalid/multiple-folders";
-        case SORR_IOS_IMPORT_INVALID_NESTED:
-            return "invalid/nested-too-deep";
-        case SORR_IOS_IMPORT_INVALID_MISSING_DAT:
-            return "invalid/SorR.dat-missing";
-        case SORR_IOS_IMPORT_NONE:
-        default:
-            return "none";
-    }
-}
-
-static const char *sorr_ios_import_layout_status(sorr_ios_import_layout layout)
-{
-    switch (layout)
-    {
-        case SORR_IOS_IMPORT_DIRECT:
-            return "LAYOUT DIRECT";
-        case SORR_IOS_IMPORT_NESTED_ONE_FOLDER:
-            return "LAYOUT NESTED ONE FOLDER";
-        case SORR_IOS_IMPORT_INVALID_MULTIPLE:
-            return "LAYOUT INVALID MULTIPLE";
-        case SORR_IOS_IMPORT_INVALID_NESTED:
-            return "LAYOUT INVALID NESTED";
-        case SORR_IOS_IMPORT_INVALID_MISSING_DAT:
-            return "LAYOUT INVALID NO DAT";
-        case SORR_IOS_IMPORT_NONE:
-        default:
-            return "LAYOUT NONE";
-    }
-}
 
 static int sorr_ios_join_path(char *out, size_t out_size, const char *base, const char *leaf)
 {
@@ -2354,10 +2294,9 @@ static int sorr_ios_run_d3_first_render(sorr_ios_data_layout *layout,
 
     sorr_ios_d3_set_stage(layout, SORR_IOS_D3_STAGE_PREFLIGHT);
     sorr_ios_d3_log(layout,
-                    "D2 data preflight ready=%d import_seen=%d import_failed=%d",
+                    "D2 data preflight ready=%d bundled=%d",
                     layout->d2_data_ready ? 1 : 0,
-                    layout->d2_import_seen ? 1 : 0,
-                    layout->d2_import_failed ? 1 : 0);
+                    layout->bundled_data ? 1 : 0);
 
     if (!layout->d2_data_ready)
     {
@@ -2525,151 +2464,6 @@ static int sorr_ios_run_d3_first_render(sorr_ios_data_layout *layout,
 }
 #endif
 
-#ifndef _WIN32
-static int sorr_ios_copy_file_if_needed(const char *src, const char *dst)
-{
-    FILE *in;
-    FILE *out;
-    char *buffer;
-    size_t read_count;
-    long src_size = 0;
-    long dst_size = 0;
-
-    if (!sorr_ios_file_size(src, &src_size))
-    {
-        SDL_Log("SORR iOS shell: D2 copy source file unavailable path=%s", src ? src : "(null)");
-        return 0;
-    }
-
-    if (sorr_ios_file_size(dst, &dst_size) && dst_size == src_size)
-    {
-        return 1;
-    }
-
-    in = fopen(src, "rb");
-    if (!in)
-    {
-        SDL_Log("SORR iOS shell: D2 copy source open failed path=%s errno=%d", src, errno);
-        return 0;
-    }
-
-    out = fopen(dst, "wb");
-    if (!out)
-    {
-        SDL_Log("SORR iOS shell: D2 copy destination open failed path=%s errno=%d", dst, errno);
-        fclose(in);
-        return 0;
-    }
-
-    buffer = (char *)malloc(65536);
-    if (!buffer)
-    {
-        fclose(out);
-        fclose(in);
-        return 0;
-    }
-
-    while ((read_count = fread(buffer, 1, 65536, in)) > 0)
-    {
-        if (fwrite(buffer, 1, read_count, out) != read_count)
-        {
-            SDL_Log("SORR iOS shell: D2 copy write failed path=%s errno=%d", dst, errno);
-            free(buffer);
-            fclose(out);
-            fclose(in);
-            return 0;
-        }
-    }
-
-    free(buffer);
-    if (ferror(in))
-    {
-        SDL_Log("SORR iOS shell: D2 copy read failed path=%s errno=%d", src, errno);
-        fclose(out);
-        fclose(in);
-        return 0;
-    }
-
-    fclose(out);
-    fclose(in);
-    return 1;
-}
-
-static int sorr_ios_copy_tree(const char *src_dir, const char *dst_dir)
-{
-    DIR *dir;
-    struct dirent *entry;
-
-    if (!sorr_ios_mkdir_if_needed(dst_dir))
-    {
-        SDL_Log("SORR iOS shell: D2 copy destination dir failed path=%s errno=%d", dst_dir, errno);
-        return 0;
-    }
-
-    dir = opendir(src_dir);
-    if (!dir)
-    {
-        SDL_Log("SORR iOS shell: D2 import source open failed path=%s errno=%d", src_dir, errno);
-        return 0;
-    }
-
-    while ((entry = readdir(dir)) != NULL)
-    {
-        char src_path[1024];
-        char dst_path[1024];
-        struct stat st;
-
-        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
-        {
-            continue;
-        }
-        if (strcmp(entry->d_name, "README_D2_IMPORT.txt") == 0)
-        {
-            continue;
-        }
-
-        if (!sorr_ios_join_path(src_path, sizeof(src_path), src_dir, entry->d_name) ||
-            !sorr_ios_join_path(dst_path, sizeof(dst_path), dst_dir, entry->d_name))
-        {
-            closedir(dir);
-            return 0;
-        }
-
-        if (stat(src_path, &st) != 0)
-        {
-            SDL_Log("SORR iOS shell: D2 import stat failed path=%s errno=%d", src_path, errno);
-            closedir(dir);
-            return 0;
-        }
-
-        if (S_ISDIR(st.st_mode))
-        {
-            if (!sorr_ios_copy_tree(src_path, dst_path))
-            {
-                closedir(dir);
-                return 0;
-            }
-        }
-        else if (!sorr_ios_copy_file_if_needed(src_path, dst_path))
-        {
-            closedir(dir);
-            return 0;
-        }
-    }
-
-    closedir(dir);
-    return 1;
-}
-#else
-static int sorr_ios_copy_tree(const char *src_dir, const char *dst_dir)
-{
-    (void)src_dir;
-    (void)dst_dir;
-    SDL_Log("SORR iOS shell: D2 import copy is not implemented for this host preflight");
-    return 0;
-}
-#endif
-
 #include "sorr_ios_bundled_data.h"
 
 static int sorr_ios_dir_contains_sorr_dat(const char *dir);
@@ -2718,7 +2512,6 @@ static int sorr_ios_prepare_data_layout(sorr_ios_data_layout *layout)
         !sorr_ios_join_path(layout->savegame_dir, sizeof(layout->savegame_dir), layout->support_root, "savegame") ||
         !sorr_ios_join_path(layout->xbox_dir, sizeof(layout->xbox_dir), layout->support_root, "xbox") ||
         !sorr_ios_join_path(layout->logs_dir, sizeof(layout->logs_dir), layout->support_root, "logs") ||
-        !sorr_ios_join_path(layout->documents_import_dir, sizeof(layout->documents_import_dir), layout->documents_root, "SORR_IMPORT") ||
         !sorr_ios_join_path(layout->documents_diagnostics_dir, sizeof(layout->documents_diagnostics_dir), layout->documents_root, "SORR_DIAGNOSTICS") ||
         !sorr_ios_join_path(layout->sorr_dat_path, sizeof(layout->sorr_dat_path), layout->support_root, "SorR.dat") ||
         !sorr_ios_join_path(layout->required_file_path, sizeof(layout->required_file_path), layout->support_root, "mod/system.txt") ||
@@ -2743,7 +2536,6 @@ static int sorr_ios_prepare_data_layout(sorr_ios_data_layout *layout)
 
     if (!sorr_ios_mkdir_if_needed(documents_dir) ||
         !sorr_ios_mkdir_if_needed(layout->documents_root) ||
-        (!layout->bundled_data && !sorr_ios_mkdir_if_needed(layout->documents_import_dir)) ||
         !sorr_ios_mkdir_if_needed(layout->documents_diagnostics_dir) ||
         !sorr_ios_mkdir_if_needed(library_dir) ||
         !sorr_ios_mkdir_if_needed(app_support_dir) ||
@@ -2756,7 +2548,6 @@ static int sorr_ios_prepare_data_layout(sorr_ios_data_layout *layout)
     }
 
     SDL_Log("SORR iOS shell: support root path=%s", layout->support_root);
-    SDL_Log("SORR iOS shell: D2 import inbox path=%s", layout->documents_import_dir);
     SDL_Log("SORR iOS shell: D3 visible diagnostics path=%s", layout->documents_diagnostics_dir);
     SDL_Log("SORR iOS shell: D2 canonical data path=%s", layout->support_root);
 
@@ -2790,38 +2581,6 @@ static int sorr_ios_prepare_data_layout(sorr_ios_data_layout *layout)
     return sorr_ios_write_read_probe(layout->logs_dir);
 }
 
-static void sorr_ios_write_import_readme(const sorr_ios_data_layout *layout)
-{
-    char readme_path[1024];
-    const char *readme_text =
-        "SoRR iOS D2 SORR_IMPORT inbox\n"
-        "\n"
-        "Copy prepared SoRR data here. This folder is only an import inbox.\n"
-        "\n"
-        "Accepted direct layout:\n"
-        "- SorR.dat\n"
-        "- mod/system.txt\n"
-        "- savegame/\n"
-        "- xbox/\n"
-        "\n"
-        "Also accepted: one top-level folder that contains SorR.dat.\n"
-        "Wrong: multiple top-level folders without SorR.dat, or nested two folders deep.\n"
-        "\n"
-        "The shell copies detected data into Library/Application Support/SORR.\n"
-        "No game runtime is executed during D2.\n";
-
-    if (!layout ||
-        !sorr_ios_join_path(readme_path, sizeof(readme_path), layout->documents_import_dir, "README_D2_IMPORT.txt"))
-    {
-        return;
-    }
-
-    if (sorr_ios_write_text_file(readme_path, readme_text))
-    {
-        SDL_Log("SORR iOS shell: D2 import README available path=%s", readme_path);
-    }
-}
-
 static int sorr_ios_dir_contains_sorr_dat(const char *dir)
 {
     char candidate[1024];
@@ -2829,97 +2588,6 @@ static int sorr_ios_dir_contains_sorr_dat(const char *dir)
     return dir &&
            sorr_ios_join_path(candidate, sizeof(candidate), dir, "SorR.dat") &&
            sorr_ios_file_size(candidate, NULL);
-}
-
-static sorr_ios_import_probe sorr_ios_detect_import_root(const sorr_ios_data_layout *layout)
-{
-    sorr_ios_import_probe probe;
-
-    memset(&probe, 0, sizeof(probe));
-    probe.layout = SORR_IOS_IMPORT_NONE;
-
-    if (!layout)
-    {
-        return probe;
-    }
-
-    if (sorr_ios_dir_contains_sorr_dat(layout->documents_import_dir))
-    {
-        probe.layout = SORR_IOS_IMPORT_DIRECT;
-        snprintf(probe.root, sizeof(probe.root), "%s", layout->documents_import_dir);
-        return probe;
-    }
-
-#ifndef _WIN32
-    {
-        DIR *dir = opendir(layout->documents_import_dir);
-        struct dirent *entry;
-        char only_dir[1024] = "";
-        int dir_count = 0;
-        int file_count = 0;
-        int nested_dat_seen = 0;
-
-        if (!dir)
-        {
-            return probe;
-        }
-
-        while ((entry = readdir(dir)) != NULL)
-        {
-            char path[1024];
-            struct stat st;
-
-            if (strcmp(entry->d_name, ".") == 0 ||
-                strcmp(entry->d_name, "..") == 0 ||
-                strcmp(entry->d_name, "README_D2_IMPORT.txt") == 0)
-            {
-                continue;
-            }
-
-            if (!sorr_ios_join_path(path, sizeof(path), layout->documents_import_dir, entry->d_name) ||
-                stat(path, &st) != 0)
-            {
-                continue;
-            }
-
-            if (S_ISDIR(st.st_mode))
-            {
-                dir_count++;
-                snprintf(only_dir, sizeof(only_dir), "%s", path);
-                if (sorr_ios_dir_contains_sorr_dat(path))
-                {
-                    nested_dat_seen = 1;
-                }
-            }
-            else
-            {
-                file_count++;
-            }
-        }
-
-        closedir(dir);
-
-        if (dir_count == 1 && nested_dat_seen)
-        {
-            probe.layout = SORR_IOS_IMPORT_NESTED_ONE_FOLDER;
-            snprintf(probe.root, sizeof(probe.root), "%s", only_dir);
-        }
-        else if (dir_count > 1)
-        {
-            probe.layout = SORR_IOS_IMPORT_INVALID_MULTIPLE;
-        }
-        else if (dir_count == 1)
-        {
-            probe.layout = SORR_IOS_IMPORT_INVALID_NESTED;
-        }
-        else if (file_count > 0)
-        {
-            probe.layout = SORR_IOS_IMPORT_INVALID_MISSING_DAT;
-        }
-    }
-#endif
-
-    return probe;
 }
 
 static int sorr_ios_write_d2_probe(const sorr_ios_data_layout *layout)
@@ -3025,8 +2693,7 @@ static int sorr_ios_dir_write_read_probe(const char *dir, const char *name)
 
 static void sorr_ios_run_d2_probe(sorr_ios_data_layout *layout)
 {
-    sorr_ios_import_probe import_probe;
-    const char *staging_status = "not started";
+    const char *staging_status;
     long sorr_dat_size = 0;
     long required_size = 0;
     int sorr_dat_ok;
@@ -3041,61 +2708,17 @@ static void sorr_ios_run_d2_probe(sorr_ios_data_layout *layout)
         return;
     }
 
+    sorr_ios_status_clear();
     if (layout->bundled_data)
     {
-        sorr_ios_status_clear();
         sorr_ios_status_add("BUNDLED GAME DATA");
-        staging_status = "bundled (no import required)";
-        layout->d2_import_failed = false;
+        staging_status = "bundled";
     }
     else
     {
-    sorr_ios_status_clear();
-    sorr_ios_status_add("D2 SORR DATA PROBE");
-    sorr_ios_status_add("INBOX DOCUMENTS/SORR_IMPORT");
-    sorr_ios_status_add("DATA APP SUPPORT/SORR");
-    sorr_ios_write_import_readme(layout);
-
-    import_probe = sorr_ios_detect_import_root(layout);
-    SDL_Log("SORR iOS shell: D2 import layout detected=%s inbox=%s",
-            sorr_ios_import_layout_name(import_probe.layout),
-            layout->documents_import_dir);
-    sorr_ios_status_add(sorr_ios_import_layout_status(import_probe.layout));
-
-    if (import_probe.layout == SORR_IOS_IMPORT_DIRECT ||
-        import_probe.layout == SORR_IOS_IMPORT_NESTED_ONE_FOLDER)
-    {
-        layout->d2_import_seen = true;
-        SDL_Log("SORR iOS shell: D2 import started source=%s destination=%s",
-                import_probe.root,
-                layout->support_root);
-        if (sorr_ios_copy_tree(import_probe.root, layout->support_root))
-        {
-            SDL_Log("SORR iOS shell: D2 import completed source=%s", import_probe.root);
-            staging_status = "copied";
-            layout->d2_import_failed = false;
-        }
-        else
-        {
-            SDL_Log("SORR iOS shell: D2 import failed source=%s", import_probe.root);
-            staging_status = "failed";
-            layout->d2_import_failed = true;
-        }
-    }
-    else if (import_probe.layout == SORR_IOS_IMPORT_NONE)
-    {
-        SDL_Log("SORR iOS shell: D2 waiting for data import path=%s", layout->documents_import_dir);
-        layout->d2_import_failed = false;
-    }
-    else
-    {
-        SDL_Log("SORR iOS shell: D2 import invalid layout=%s path=%s",
-                sorr_ios_import_layout_name(import_probe.layout),
-                layout->documents_import_dir);
-        staging_status = "failed";
-        layout->d2_import_failed = true;
-    }
-
+        sorr_ios_status_add("BUNDLED GAME DATA MISSING");
+        staging_status = "bundled data unavailable";
+        SDL_Log("SORR iOS shell: bundled game data is unavailable; Files import is disabled");
     }
 
     sorr_dat_ok = sorr_ios_open_file_probe("D2 SorR.dat", layout->sorr_dat_path, &sorr_dat_size);
@@ -3107,31 +2730,14 @@ static void sorr_ios_run_d2_probe(sorr_ios_data_layout *layout)
     logs_ok = sorr_ios_dir_write_read_probe(layout->logs_dir, ".ios_d2_logs_probe");
     probe_ok = sorr_ios_write_d2_probe(layout);
 
-    if (strcmp(staging_status, "not started") == 0 && sorr_dat_ok && required_ok)
-    {
-        staging_status = "existing";
-    }
-
     SDL_Log("SORR iOS shell: D2 staging result=%s", staging_status);
     if (layout->bundled_data)
     {
         sorr_ios_status_add("GAME ASSETS READY");
     }
-    else if (strcmp(staging_status, "copied") == 0)
-    {
-        sorr_ios_status_add("STAGING COPIED");
-    }
-    else if (strcmp(staging_status, "existing") == 0)
-    {
-        sorr_ios_status_add("STAGING EXISTING OK");
-    }
-    else if (strcmp(staging_status, "failed") == 0)
-    {
-        sorr_ios_status_add("STAGING FAILED");
-    }
     else
     {
-        sorr_ios_status_add("STAGING NOT STARTED");
+        sorr_ios_status_add("GAME ASSETS UNAVAILABLE");
     }
 
     if (sorr_dat_ok)
@@ -3166,7 +2772,7 @@ static void sorr_ios_run_d2_probe(sorr_ios_data_layout *layout)
     sorr_ios_status_add(logs_ok ? "LOGS WRITABLE" : "LOGS NOT WRITABLE");
     sorr_ios_status_add("NO GAME EXECUTION");
     sorr_ios_status_add("NO GAME RENDERING");
-    layout->d2_data_ready = (sorr_dat_ok && required_ok && probe_ok && savegame_ok && xbox_ok && logs_ok && !layout->d2_import_failed);
+    layout->d2_data_ready = (sorr_dat_ok && required_ok && probe_ok && savegame_ok && xbox_ok && logs_ok);
 
     if (layout->d2_data_ready)
     {
@@ -3175,13 +2781,9 @@ static void sorr_ios_run_d2_probe(sorr_ios_data_layout *layout)
                 required_size);
         sorr_ios_status_set_ready();
     }
-    else if (layout->d2_import_failed)
-    {
-        sorr_ios_status_set_error();
-    }
     else
     {
-        sorr_ios_status_set_waiting();
+        sorr_ios_status_set_error();
     }
 
     SDL_Log("SORR iOS shell: D2 SorR.dat intentionally not loaded or executed");
