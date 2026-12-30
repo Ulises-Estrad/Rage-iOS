@@ -1,5 +1,3 @@
-# Streets of Rage Remake iOS
-
 ## [⬇ Download IPA — all game assets included](https://github.com/Ulises-Estrad/streets-of-rage-remake-ios/releases/latest/download/Streets-of-Rage-Remake-iOS.ipa)
 
 **Click the download link above to get `Streets-of-Rage-Remake-iOS.ipa`.** No separate game-data download or Files import is needed.
